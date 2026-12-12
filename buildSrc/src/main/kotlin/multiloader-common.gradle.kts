@@ -80,12 +80,13 @@ repositories {
 
 tasks {
     processResources {
-        val packFormat = commonMod.prop("resource_pack_format").split('.').map(String::toInt)
+        val packFormat = commonMod.prop("resource_pack_format").toInt()
+        val packFormatMinor = commonMod.prop("resource_pack_format_minor").toInt()
         val resourcePackMetadata = if (commonMod.minecraftVersion.atLeast(1, 21, 9)) {
-            val format = "[${packFormat[0]}, ${packFormat.getOrElse(1) { 0 }}]"
+            val format = "[$packFormat, $packFormatMinor]"
             "\"min_format\": $format,\n        \"max_format\": $format"
         } else {
-            "\"pack_format\": ${packFormat[0]}"
+            "\"pack_format\": $packFormat"
         }
         val expandProps = mapOf(
         "resourcePackMetadata" to resourcePackMetadata,

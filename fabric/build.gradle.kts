@@ -3,6 +3,11 @@ plugins {
     id("fabric-loom-compat")
 }
 
+val accessWidener = rootProject.file(
+    "common/src/main/resources/accesswideners/${commonMod.mc}-${commonMod.id}.accesswidener"
+)
+check(accessWidener.isFile) { "Missing Access Widener: ${accessWidener.path}" }
+
 dependencies {
     minecraft("com.mojang:minecraft:${commonMod.mc}")
     if (stonecutter.eval(commonMod.mc, "<=1.21.11")) {
@@ -44,6 +49,7 @@ if (!commonMod.unobfuscated) {
 }
 
 loom {
+    accessWidenerPath.set(accessWidener)
     runs {
         named("client") {
             client()
@@ -52,6 +58,12 @@ loom {
             runDir("runs/client")
         }
         named("server") { isIdeConfigGenerated = false }
+    }
+}
+
+tasks.processResources {
+    from(accessWidener) {
+        rename { "${commonMod.id}.accesswidener" }
     }
 }
 

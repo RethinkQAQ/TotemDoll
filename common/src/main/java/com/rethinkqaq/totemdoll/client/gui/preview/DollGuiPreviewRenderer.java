@@ -49,7 +49,19 @@ import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.state.gui.BlitRenderState;
 import net.minecraft.client.renderer.state.gui.GuiRenderState;
 ^///?}
-//? >= 26.2 {
+//? >= 26.4 {
+/^import net.minecraft.client.gui.render.TextureSetup;
+import net.minecraft.client.renderer.Projection;
+import net.minecraft.client.renderer.ProjectionMatrixBuffer;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
+import net.minecraft.client.gui.render.GuiRenderer;
+import net.minecraft.client.renderer.RenderPassLayouts;
+import net.minecraft.client.gui.GuiPipeline;
+import net.minecraft.client.renderer.state.gui.BlitRenderState;
+import net.minecraft.client.renderer.state.gui.GuiRenderState;
+^///?} else if >= 26.2 {
 /^import net.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.ProjectionMatrixBuffer;
@@ -165,7 +177,7 @@ public final class DollGuiPreviewRenderer extends PictureInPictureRenderer<DollG
     }
     ^///?}
 
-    //? >= 26.3 {
+    //? 26.3 {
     /^@Override
     public void prepare(
             DollGuiPreviewRenderState state,
@@ -211,6 +223,59 @@ public final class DollGuiPreviewRenderer extends PictureInPictureRenderer<DollG
 
         guiRenderState.addBlitToCurrentLayer(new BlitRenderState(
                 RenderPipelines.GUI_TEXTURED_PREMULTIPLIED_ALPHA,
+                DollGuiPreview.singleTexture(target.colorView), state.pose(),
+                state.x0(), state.y0(), state.x1(), state.y1(),
+                0.0F, 1.0F, 1.0F, 0.0F, -1, state.scissorArea(), null));
+    }
+    ^///?}
+
+    //? >= 26.4 {
+    /^@Override
+    public void prepare(
+            DollGuiPreviewRenderState state,
+            GuiRenderState guiRenderState,
+            FeatureRenderDispatcher featureRenderDispatcher,
+            int guiScale
+    ) {
+        PreviewKey key = state.key(guiScale);
+        DollGuiPreviewTarget target = targetCache.getOrCreate(key);
+
+        if (target.needsRender(state.dynamic())) {
+            RenderSystem.backupProjectionMatrix();
+            var modelViewStack = RenderSystem.getModelViewStack();
+            modelViewStack.pushMatrix();
+            try {
+                RenderSystem.getDevice().createCommandEncoder()
+                        .clearColorAndDepthTextures(target.color, GuiRenderer.CLEAR_COLOR, target.depth, 0.0);
+                projection.setupOrtho(-1000.0F, 1000.0F, key.width(), key.height(), true);
+                RenderSystem.setProjectionMatrix(projectionBuffer.getBuffer(projection), ProjectionType.ORTHOGRAPHIC);
+
+                PoseStack poseStack = new PoseStack();
+                poseStack.translate(key.width() / 2.0F, key.height() / 2.0F, 0.0F);
+                poseStack.scale(guiScale * state.scale(), -guiScale * state.scale(), guiScale * state.scale());
+                SubmitNodeStorage storage = new SubmitNodeStorage();
+                DollBoneRenderer.submit(state.style(), ItemDisplayContext.GUI, false, poseStack, storage,
+                        15728880, OverlayTexture.NO_OVERLAY, 0, true);
+
+                try (
+                        FeatureRenderDispatcher.PreparedFrame frame = featureRenderDispatcher.prepareFrame(storage);
+                        RenderPass renderPass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+                                () -> "TotemDoll GUI preview", RenderPassLayouts.COLOR_DEPTH,
+                                target.colorView, Optional.empty(),
+                                target.depthView, OptionalDouble.empty())
+                ) {
+                    RenderSystem.bindDefaultUniforms(renderPass);
+                    FeatureRenderDispatcher.renderAllFeatures(renderPass, frame);
+                }
+                target.markRendered();
+            } finally {
+                modelViewStack.popMatrix();
+                RenderSystem.restoreProjectionMatrix();
+            }
+        }
+
+        guiRenderState.addBlitToCurrentLayer(new BlitRenderState(
+                GuiPipeline.TEXTURED_PREMULTIPLIED_ALPHA,
                 DollGuiPreview.singleTexture(target.colorView), state.pose(),
                 state.x0(), state.y0(), state.x1(), state.y1(),
                 0.0F, 1.0F, 1.0F, 0.0F, -1, state.scissorArea(), null));

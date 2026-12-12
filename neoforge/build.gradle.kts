@@ -1,12 +1,14 @@
 plugins {
     id("multiloader-loader")
-    id("net.neoforged.moddev") version "2.0.147"
+    id("net.neoforged.moddev") version "2.0.150"
 }
 
 configureTotemDollMixinSupport(TotemDollMixinTarget.NEOFORGE)
+val convertedAccess = configureAccessConversion()
 
 neoForge {
     version = commonMod.dep("neoforge")
+    accessTransformers.from(convertedAccess.flatMap { it.output })
     if (stonecutter.eval(commonMod.mc, "<=1.21.11")) {
         parchment {
             minecraftVersion = commonMod.mc
@@ -32,9 +34,13 @@ neoForge {
 
         if (stonecutter.eval(commonMod.mc, ">=26.3")) {
             val tinyfd = "org.lwjgl:lwjgl-tinyfd:${commonMod.dep("lwjgl-tinyfd")}"
-            jarJar(implementation(tinyfd)!!)
+            jarJar(implementation(tinyfd) {
+                exclude(group = "org.lwjgl", module = "lwjgl")
+            }!!)
             listOf("windows", "windows-arm64", "linux", "linux-arm64", "macos", "macos-arm64").forEach { platform ->
-                jarJar(implementation("$tinyfd:natives-$platform")!!)
+                jarJar(implementation("$tinyfd:natives-$platform") {
+                    exclude(group = "org.lwjgl", module = "lwjgl")
+                }!!)
             }
         }
     }

@@ -32,7 +32,9 @@ import net.minecraft.client.gui.GuiGraphics;
 //?}
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
-//? >= 1.21.11 {
+//? >= 26.4 {
+/*import net.minecraft.resources.Identifier;
+*///?} else if >= 1.21.11 {
 /*import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 *///?} else if >= 1.21.6 {
@@ -149,13 +151,25 @@ public final class DollGuiGraphics {
             //?}
             int x, int y, int u, int v, int width, int height, int textureWidth, int textureHeight
     ) {
-        //? >= 1.21.6 {
-        /*graphics.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, u, v, width, height, textureWidth, textureHeight);
+        //? >= 26.4 {
+        /*graphics.blit(net.minecraft.client.gui.GuiPipeline.TEXTURED, texture,
+                x, y, u, v, width, height, textureWidth, textureHeight);
+        *///?} else if >= 1.21.6 {
+        /*graphics.blit(RenderPipelines.GUI_TEXTURED, texture,
+                x, y, u, v, width, height, textureWidth, textureHeight);
         *///?} else if >= 1.21.3 {
         /*graphics.blit(RenderType::guiTextured, texture, x, y, u, v, width, height, textureWidth, textureHeight);
         *///?} else {
         graphics.blit(texture, x, y, u, v, width, height, textureWidth, textureHeight);
         //?}
+    }
+
+    public void blitTexture(
+            DollGuiTexture texture,
+            int x, int y, int u, int v, int width, int height, int textureWidth, int textureHeight
+    ) {
+        blitTexture(DollMinecraftResourceUtil.nativeId(texture.id()),
+                x, y, u, v, width, height, textureWidth, textureHeight);
     }
 
     //? >= 1.21.6 {

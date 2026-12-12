@@ -33,16 +33,8 @@ import com.rethinkqaq.totemdoll.config.TotemDollConfigRuntime;
 import com.rethinkqaq.totemdoll.doll.DollLocalStyleStore;
 import com.rethinkqaq.totemdoll.doll.DollStyle;
 import net.minecraft.client.Minecraft;
-import com.mojang.blaze3d.platform.NativeImage;
-import net.minecraft.client.renderer.texture.DynamicTexture;
-//? >= 1.21.11 {
-/*import net.minecraft.resources.Identifier;
-*///?} else {
-import net.minecraft.resources.ResourceLocation;
-//?}
-import com.rethinkqaq.totemdoll.utils.DollMinecraftResourceUtil;
-import com.rethinkqaq.totemdoll.utils.DollResourceId;
 import com.rethinkqaq.totemdoll.utils.DollFileDialog;
+import com.rethinkqaq.totemdoll.utils.DollGuiTexture;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -67,12 +59,7 @@ public final class DollCreateDialog extends Ui.Node implements Ui.ChildProvider 
     private Path downloadedSkinPath;
     private long fetchRequest;
     private boolean fetching;
-    //? >= 1.21.11 {
-    /*private Identifier previewTexture;
-    *///?} else {
-    private ResourceLocation previewTexture;
-    //?}
-    private DynamicTexture previewDynamicTexture;
+    private DollGuiTexture previewTexture;
     private UiText status;
 
     public DollCreateDialog(UiDialogHost dialogs, DollSelectionScreen owner, DollStyle template) {
@@ -263,21 +250,7 @@ public final class DollCreateDialog extends Ui.Node implements Ui.ChildProvider 
 
     private void loadPreviewTexture(Path selected) throws java.io.IOException {
         releasePreviewTexture();
-        try (var input = java.nio.file.Files.newInputStream(selected)) {
-            previewDynamicTexture = new DynamicTexture(
-                    //? >= 1.21.5 {
-                    /*() -> "totemdoll_skin_preview",
-                    *///?}
-                    NativeImage.read(input));
-        }
-        //? >= 1.21.4 {
-        /*previewTexture = DollMinecraftResourceUtil.nativeId(
-                DollResourceId.of("totemdoll", "dynamic/skin_preview"));
-        Minecraft.getInstance().getTextureManager().register(previewTexture, previewDynamicTexture);
-        *///?} else {
-        previewTexture = Minecraft.getInstance().getTextureManager().register(
-                "totemdoll_skin_preview", previewDynamicTexture);
-        //?}
+        previewTexture = DollGuiTexture.load(selected);
     }
 
     private void renderSkinPreview(
@@ -297,10 +270,9 @@ public final class DollCreateDialog extends Ui.Node implements Ui.ChildProvider 
 
     private void releasePreviewTexture() {
         if (previewTexture != null) {
-            Minecraft.getInstance().getTextureManager().release(previewTexture);
+            previewTexture.close();
             previewTexture = null;
         }
-        previewDynamicTexture = null;
     }
 
     private void deleteDownloadedSkin() {

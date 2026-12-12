@@ -27,42 +27,57 @@ val supportedVersions = providers.gradleProperty("stonecutter_enabled_versions")
 val allowedPlatforms = setOf("fabric", "neoforge")
 check(supportedVersions.isNotEmpty()) { "stonecutter_enabled_versions is empty" }
 check(supportedVersions.size == supportedVersions.toSet().size) { "Duplicate Minecraft versions" }
-check(supportedVersions.all { it.matches(Regex("\\d+\\.\\d+(?:\\.\\d+)?")) }) {
+check(supportedVersions.all { version ->
+    version.matches(Regex("\\d+\\.\\d+(?:\\.\\d+)?(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?"))
+}) {
     "Invalid Minecraft version in stonecutter_enabled_versions"
 }
 
-val versionMetadata = supportedVersions.associateWith { version ->
-    Properties().apply {
-        val source = file("versions/$version/gradle.properties")
-        check(source.isFile) { "Missing version properties: $source" }
-        source.inputStream().use(::load)
-    }
+private fun loadVersionProperties(version: String): Properties = Properties().apply {
+    val source = file("versions/$version/gradle.properties")
+    check(source.isFile) { "Missing version properties: $source" }
+    source.inputStream().use(::load)
 }
-val enabledPlatformsByVersion = versionMetadata.mapValues { (version, values) ->
-    val platforms = values.getProperty("enable_platforms", "").split(',')
-        .map(String::trim).filter(String::isNotEmpty)
-    check(platforms.isNotEmpty() && platforms.size == platforms.toSet().size) {
-        "Version $version has empty or duplicate enable_platforms"
+
+val versionMetadata = supportedVersions.associateWith(::loadVersionProperties)
+fun versionProperties(version: String): Properties = versionMetadata.getValue(version)
+
+val enabledPlatformsByVersion = supportedVersions.associateWith { version ->
+    val value = versionProperties(version).getProperty("enable_platforms")
+        ?: error("Version $version is missing enable_platforms")
+    val platformList = value.split(',').map(String::trim)
+    check(platformList.none(String::isEmpty)) { "Version $version contains an empty platform entry" }
+    check(platformList.size == platformList.toSet().size) { "Version $version contains duplicate platforms" }
+    val platforms = platformList.toSet()
+    check(platforms.isNotEmpty()) { "Version $version enables no platforms" }
+    check(platforms.all { it in allowedPlatforms }) {
+        "Version $version contains unsupported platforms: ${platforms - allowedPlatforms}"
     }
-    check(platforms.all { it in allowedPlatforms }) { "Unsupported platforms for $version: $platforms" }
-    platforms.toSet()
+    platforms
 }
+
 fun validateVersionMetadata() {
     versionMetadata.forEach { (version, values) ->
         val prefix = "versions/$version/gradle.properties"
-        listOf("minecraft_version", "publish_version", "java.version", "resource_pack_format").forEach { key ->
+        listOf(
+            "enable_platforms", "minecraft_version", "publish_version", "java.version",
+            "resource_pack_format", "resource_pack_format_minor"
+        ).forEach { key ->
             check(!values.getProperty(key).isNullOrBlank()) { "$prefix is missing $key" }
         }
         check(values.getProperty("minecraft_version") == version) { "$prefix must declare minecraft_version=$version" }
-        val expectedJava = if (version.substringBefore('.').toInt() >= 26) 25 else 21
+        val expectedJava = if (version.substringBefore('-').substringBefore('.').toInt() >= 26) 25 else 21
         check(values.getProperty("java.version").toIntOrNull() == expectedJava) {
             "$prefix must use java.version=$expectedJava"
         }
         check(values.getProperty("publish_version").split(',').all {
             it.trim().matches(Regex("\\d+\\.\\d+(?:\\.(?:\\d+|x))?"))
         }) { "$prefix has invalid publish_version" }
-        check(values.getProperty("resource_pack_format").matches(Regex("\\d+(?:\\.\\d+)?"))) {
+        check(values.getProperty("resource_pack_format").toIntOrNull()?.let { it > 0 } == true) {
             "$prefix has invalid resource_pack_format"
+        }
+        check(values.getProperty("resource_pack_format_minor").toIntOrNull()?.let { it >= 0 } == true) {
+            "$prefix has invalid resource_pack_format_minor"
         }
         enabledPlatformsByVersion.getValue(version).forEach { platform ->
             check(!values.getProperty("minecraft_version_range_$platform").isNullOrBlank()) {

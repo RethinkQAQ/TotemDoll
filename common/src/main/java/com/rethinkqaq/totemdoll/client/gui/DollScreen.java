@@ -44,7 +44,19 @@ abstract class DollScreen extends Screen {
         super(title);
     }
 
-    //? >= 26.1.2 {
+    //? >= 26.4 {
+    /*@Override
+    public final void extractRenderState(GuiGraphicsExtractor graphics) {
+        activeGraphics = graphics;
+        try {
+            extractTransparentBackground(graphics);
+            renderContent(DollGuiGraphics.wrap(graphics),
+                    graphics.mouseX(), graphics.mouseY(), graphics.partialTicks());
+        } finally {
+            activeGraphics = null;
+        }
+    }
+    *///?} else if >= 26.1.2 {
     /*@Override
     public final void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         activeGraphics = graphics;

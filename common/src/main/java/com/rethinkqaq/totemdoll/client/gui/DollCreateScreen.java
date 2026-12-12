@@ -30,20 +30,12 @@ import com.rethinkqaq.totemdoll.client.TotemDollClient;
 import com.rethinkqaq.totemdoll.config.TotemDollConfigRuntime;
 import com.rethinkqaq.totemdoll.doll.DollLocalStyleStore;
 import com.rethinkqaq.totemdoll.doll.DollStyle;
-import com.rethinkqaq.totemdoll.utils.DollMinecraftResourceUtil;
-import com.rethinkqaq.totemdoll.utils.DollResourceId;
 import com.rethinkqaq.totemdoll.utils.DollGuiGraphics;
+import com.rethinkqaq.totemdoll.utils.DollGuiTexture;
 import com.rethinkqaq.totemdoll.utils.DollFileDialog;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
-import com.mojang.blaze3d.platform.NativeImage;
-import net.minecraft.client.renderer.texture.DynamicTexture;
-//? >= 1.21.11 {
-/*import net.minecraft.resources.Identifier;
-*///?} else {
-import net.minecraft.resources.ResourceLocation;
-//?}
 import net.minecraft.network.chat.Component;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -54,11 +46,7 @@ public final class DollCreateScreen extends DollScreen {
     private final DollStyle template;
     private EditBox nameBox;
     private Path skinPath;
-    //? >= 1.21.11 {
-    /*private Identifier previewTexture;
-    *///?} else {
-    private ResourceLocation previewTexture;
-    //?}
+    private DollGuiTexture previewTexture;
     private Component status;
 
     public DollCreateScreen(Screen parent, DollStyle template) {
@@ -107,25 +95,7 @@ public final class DollCreateScreen extends DollScreen {
             DollLocalStyleStore.validateSkinFile(selected);
             skinPath = selected;
             releasePreviewTexture();
-            try (var input = java.nio.file.Files.newInputStream(selected)) {
-                DynamicTexture texture = new DynamicTexture(
-                        //? >= 1.21.5 {
-                        /*() -> "totemdoll_skin_preview",
-                        *///?}
-                        NativeImage.read(input)
-                );
-
-                //? >= 1.21.4 {
-                /*previewTexture = DollMinecraftResourceUtil.nativeId(
-                        DollResourceId.of("totemdoll", "dynamic/skin_preview"));
-                this.minecraft.getTextureManager().register(previewTexture, texture);
-                *///?} else {
-                previewTexture = this.minecraft.getTextureManager().register(
-                        "totemdoll_skin_preview",
-                        texture
-                );
-                //?}
-            }
+            previewTexture = DollGuiTexture.load(selected);
             if (nameBox.getValue().isBlank()) {
                 String fileName = selected.getFileName().toString();
                 int extension = fileName.lastIndexOf('.');
@@ -181,7 +151,7 @@ public final class DollCreateScreen extends DollScreen {
 
     private void releasePreviewTexture() {
         if (previewTexture != null && this.minecraft != null) {
-            this.minecraft.getTextureManager().release(previewTexture);
+            previewTexture.close();
             previewTexture = null;
         }
     }

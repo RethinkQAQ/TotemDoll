@@ -31,6 +31,8 @@ tasks {
         setSource(files(stonecutterGeneratedMain.map { it.dir("java") }, commonJava))
     }
     processResources {
-        from(commonResources)
+        from(commonResources) {
+            exclude("accesswideners/**")
+        }
     }
 }

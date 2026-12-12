@@ -47,7 +47,9 @@ public final class DollScreenRender {
     ) {
         for (var child : screen.children()) {
             if (filter.test(child) && child instanceof Renderable renderable) {
-                //? >= 26.1.2 {
+                //? >= 26.4 {
+                /*renderable.extractRenderState(graphics);
+                *///?} else if >= 26.1.2 {
                 /*renderable.extractRenderState(graphics, mouseX, mouseY, partialTick);
                 *///?} else {
                 renderable.render(graphics, mouseX, mouseY, partialTick);
