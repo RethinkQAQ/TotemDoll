@@ -98,11 +98,16 @@ public final class DollSkinLayerRenderer {
 
     public static SkinLayerPlan resolve(DollStyle style, DollBoneModel model, DollResourceId texture,
                                         boolean allow3dLayer) {
+        return resolve(style, model, texture, "base", allow3dLayer);
+    }
+
+    public static SkinLayerPlan resolve(DollStyle style, DollBoneModel model, DollResourceId texture,
+                                        String skinSlot, boolean allow3dLayer) {
         if (!allow3dLayer || !TotemDollConfigRuntime.skinLayer3dEnabled() || model == null || texture == null) {
             return null;
         }
         CacheKey key = new CacheKey(style.id(), texture, TotemDollConfigRuntime.skinLayer3dThickness());
-        return CACHE.computeIfAbsent(key, ignored -> build(model, texture));
+        return CACHE.computeIfAbsent(key, ignored -> build(model, texture, skinSlot));
     }
 
     public static void clear() { CACHE.clear(); }
@@ -119,7 +124,7 @@ public final class DollSkinLayerRenderer {
         return plan != null && plan.overlayCubes.getOrDefault(boneName, Set.of()).contains(cube);
     }
 
-    private static SkinLayerPlan build(DollBoneModel model, DollResourceId texture) {
+    private static SkinLayerPlan build(DollBoneModel model, DollResourceId texture, String skinSlot) {
         NativeImage image = load(texture);
         if (image == null || image.getWidth() != 64 || image.getHeight() != 64) {
             if (image != null) image.close();
@@ -135,7 +140,7 @@ public final class DollSkinLayerRenderer {
             String part = canonicalPart(bone.name());
             if (part == null) continue;
             for (DollCube cube : bone.cubes()) {
-                if (!cube.faces().isEmpty()) {
+                if (cube.faces().values().stream().anyMatch(face -> face.textureSlot().equals(skinSlot))) {
                     partCubes.computeIfAbsent(part, ignored -> new ArrayList<>()).add(new BoneCube(bone, cube));
                 }
             }
@@ -149,7 +154,7 @@ public final class DollSkinLayerRenderer {
                     .max(java.util.Comparator.comparingDouble(BoneCube::volume)).orElse(null);
             if (base == null || outer == null || base == outer) continue;
             matchedParts++;
-            List<PixelQuad> partQuads = buildPart(image, base.bone(), outer.bone(), outer.cube());
+            List<PixelQuad> partQuads = buildPart(image, base.bone(), outer.bone(), outer.cube(), skinSlot);
             if (!partQuads.isEmpty()) {
                 quads.put(base.bone().name(), List.copyOf(partQuads));
             }
@@ -160,13 +165,15 @@ public final class DollSkinLayerRenderer {
     }
 
     /** Builds exposed shell edges from one shared six-face surface grid. */
-    private static List<PixelQuad> buildPart(NativeImage image, DollBone renderBone, DollBone outerBone, DollCube outer) {
+    private static List<PixelQuad> buildPart(NativeImage image, DollBone renderBone, DollBone outerBone,
+                                             DollCube outer, String skinSlot) {
         float thickness = TotemDollConfigRuntime.skinLayer3dThickness();
         List<SurfaceCell> cells = new ArrayList<>();
         for (Map.Entry<String, DollFace> entry : outer.faces().entrySet()) {
             Direction direction = Direction.byName(entry.getKey());
             if (direction == null) continue;
             DollFace face = entry.getValue();
+            if (!face.textureSlot().equals(skinSlot)) continue;
             float[][] outerCorners = faceCorners(direction, outerBone, outer, renderBone);
             int minU = (int) Math.floor(Math.min(face.u1(), face.u2()) * 4F);
             int maxU = (int) Math.ceil(Math.max(face.u1(), face.u2()) * 4F);

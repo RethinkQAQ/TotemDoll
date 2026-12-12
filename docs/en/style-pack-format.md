@@ -41,7 +41,9 @@ styles/example/
 }
 ```
 
-`model.type` is always `mesh`. Every model and texture path is relative to the current `style.json`; absolute, namespaced, and `..` paths are rejected.
+`model.type` is always `mesh`. Model paths are relative to the current `style.json`. Texture slots may reference a relative PNG or a `minecraft:textures/...` PNG resource ID. Absolute file paths, `..`, and other namespaces are rejected. Vanilla references are not bundled in ZIP exports and follow the active Minecraft resource packs.
+
+For multiple textures, add another entry to `textures`, e.g. `"totem": "minecraft:textures/item/totem_of_undying.png"`, and set `"texture": "totem"` on the corresponding face in `geometry.json`. An omitted face slot uses `base`. Explicit face UVs continue to use Java's logical 0–16 coordinates independent of PNG dimensions; legacy box UVs still use the declared texture size. Texture animations drive only `base`, and skin creation replaces only `skin.target`.
 
 Static styles provide geometry only. Animated styles also provide an animation file. Geometry supports bone hierarchies, pivots, cubes, rotations, per-face UVs, mirroring, and display transforms.
 

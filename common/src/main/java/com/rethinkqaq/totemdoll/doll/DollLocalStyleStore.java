@@ -24,7 +24,9 @@ import com.rethinkqaq.totemdoll.Constants;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.rethinkqaq.totemdoll.utils.DollResourceId;
+import com.rethinkqaq.totemdoll.utils.DollTextureReference;
 import com.rethinkqaq.totemdoll.utils.DollMinecraftResourceUtil;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -126,29 +128,58 @@ public final class DollLocalStyleStore {
         if (animations != null) model.addProperty("animations", "models/animations.json");
         style.add("model", model);
 
-        JsonObject textures = new JsonObject();
-        textures.addProperty("base", "textures/skin.png");
+        String skinSlot = template.skin().textureSlot();
+        JsonObject textures = templateStyle.getAsJsonObject("textures").deepCopy();
+        textures.addProperty(skinSlot, "textures/skin.png");
         style.add("textures", textures);
         JsonObject skin = new JsonObject();
         skin.addProperty("supported", true);
         skin.addProperty("format", DollSkinDefinition.MINECRAFT_64X64);
-        skin.addProperty("target", "base");
+        skin.addProperty("target", skinSlot);
         skin.addProperty("mapping", "minecraft_player");
         style.add("skin", skin);
         if (templateStyle.has("features"))
             style.add("features", templateStyle.get("features").deepCopy());
         if (templateStyle.has("animations"))
             style.add("animations", templateStyle.get("animations").deepCopy());
+        if (templateStyle.has("texture_animations"))
+            style.add("texture_animations", templateStyle.get("texture_animations").deepCopy());
         if (templateStyle.has("compatibility"))
             style.add("compatibility", templateStyle.get("compatibility").deepCopy());
 
         Path styleDirectory = stylesDirectory.resolve(key);
-        Files.createDirectories(styleDirectory);
-        Files.writeString(styleDirectory.resolve("style.json"), GSON.toJson(style), StandardCharsets.UTF_8);
-        Files.writeString(styleDirectory.resolve("geometry.json"), GSON.toJson(geometry), StandardCharsets.UTF_8);
-        if (animations != null)
-            Files.writeString(styleDirectory.resolve("animations.json"), GSON.toJson(animations), StandardCharsets.UTF_8);
-        Files.copy(sourceSkin, styleDirectory.resolve("skin.png"), StandardCopyOption.REPLACE_EXISTING);
+        Files.createDirectory(styleDirectory);
+        try {
+            for (var entry : textures.entrySet()) {
+                String slot = entry.getKey();
+                if (slot.equals(skinSlot)) continue;
+                String reference = DollTextureReference.normalize(entry.getValue().getAsString());
+                if (DollTextureReference.isVanilla(reference)) continue;
+                var location = DollTextureReference.resolve(template.definitionSource(), reference);
+                var resource = resourceManager.getResource(DollMinecraftResourceUtil.nativeId(location))
+                        .orElseThrow(() -> new IOException("Missing template texture " + location));
+                // Keep template files separate from the replacement skin, even for aliased paths.
+                String relative = "textures/template/" + reference;
+                Path destination = styleDirectory.resolve(relative);
+                Files.createDirectories(destination.getParent());
+                try (var input = resource.open()) {
+                    Files.copy(input, destination, StandardCopyOption.REPLACE_EXISTING);
+                }
+                entry.setValue(new JsonPrimitive(relative));
+            }
+            Files.writeString(styleDirectory.resolve("geometry.json"), GSON.toJson(geometry), StandardCharsets.UTF_8);
+            if (animations != null)
+                Files.writeString(styleDirectory.resolve("animations.json"), GSON.toJson(animations), StandardCharsets.UTF_8);
+            Files.copy(sourceSkin, styleDirectory.resolve("skin.png"), StandardCopyOption.REPLACE_EXISTING);
+            Files.writeString(styleDirectory.resolve("style.json"), GSON.toJson(style), StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException exception) {
+            try {
+                deleteTree(styleDirectory);
+            } catch (IOException cleanup) {
+                exception.addSuppressed(cleanup);
+            }
+            throw exception;
+        }
         rebuildGeneratedPack();
         return id;
     }
@@ -302,11 +333,14 @@ public final class DollLocalStyleStore {
             Path assets = generatedPackDirectory.resolve("assets");
             Path styleTarget = assets.resolve(id.namespace()).resolve("styles/generated")
                     .resolve(id.path()).resolve("style.json");
-            Path skinTarget = styleTarget.getParent().resolve("textures/skin.png");
             Files.createDirectories(styleTarget.getParent());
-            Files.createDirectories(skinTarget.getParent());
-            Files.copy(metadataFile, styleTarget, StandardCopyOption.REPLACE_EXISTING);
-            Files.copy(skinFile, skinTarget, StandardCopyOption.REPLACE_EXISTING);
+            String skinSlot = metadata.has("skin") ? string(metadata.getAsJsonObject("skin"), "target") : "base";
+            for (var entry : metadata.getAsJsonObject("textures").entrySet()) {
+                String reference = DollTextureReference.normalize(entry.getValue().getAsString());
+                if (DollTextureReference.isVanilla(reference)) continue;
+                Path texture = entry.getKey().equals(skinSlot) ? skinFile : styleDirectory.resolve(reference);
+                copyBoneResource(texture, styleTarget.getParent(), reference);
+            }
 
             if ("mesh".equals(modelType)) {
                 String geometryPath = safeRelativePath(modelObject, "geometry");
@@ -318,6 +352,7 @@ public final class DollLocalStyleStore {
             } else {
                 throw new IOException("Unsupported local model type " + modelType);
             }
+            Files.copy(metadataFile, styleTarget, StandardCopyOption.REPLACE_EXISTING);
         } catch (Exception exception) {
             // A damaged personal style must not prevent the client from
             // loading the remaining styles or starting the game.

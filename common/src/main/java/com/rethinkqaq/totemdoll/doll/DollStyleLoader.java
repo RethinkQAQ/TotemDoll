@@ -25,6 +25,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonArray;
 import com.rethinkqaq.totemdoll.utils.DollResourceId;
+import com.rethinkqaq.totemdoll.utils.DollTextureReference;
 import com.rethinkqaq.totemdoll.utils.DollMinecraftResourceUtil;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -82,36 +83,51 @@ public final class DollStyleLoader {
             DollStyleOrigin origin = readOrigin(root, source);
             DollStylePackMetadata packMetadata = origin == DollStyleOrigin.IMPORTED
                     ? readPackMetadata(manager, source) : null;
-            if (root.has("invalid") && root.get("invalid").getAsBoolean()) {
-                String name = root.has("name") ? root.get("name").getAsString() : id.toString();
-                String reason = root.has("invalid_reason") ? root.get("invalid_reason").getAsString() : null;
-                output.add(new DollStyle(id, name, null, DollResourceId.ofVanilla("item/totem_of_undying"),
-                        false, null, false, null, origin, Map.of(), List.of(), "invalid", source,
-                        packMetadata, reason));
-                return;
-            }
-            JsonObject model = root.getAsJsonObject("model");
-            if (model == null || !model.has("type")) throw new IllegalArgumentException("Missing model.type");
-            String modelType = model.get("type").getAsString();
-            if (!"mesh".equals(modelType)) throw new IllegalArgumentException("Unsupported model type " + modelType);
-            DollBoneModel loadedModel = DollBoneModelLoader.load(manager, source, root, model, loadedModCache);
-            DollBoneModels.put(id, loadedModel);
-            DollResourceId modelId = DollResourceId.ofVanilla("item/totem_of_undying");
             String name = root.has("name") ? root.get("name").getAsString() : id.toString();
             String nameKey = root.has("name_key") ? root.get("name_key").getAsString() : null;
-            DollResourceId template = root.has("template") ? requiredId(root, "template") : null;
-            DollSkinDefinition skin = readSkin(root);
-            Map<String, DollResourceId> textures = readTextures(source, root);
-            List<DollAnimationDefinition> animations = readTextureAnimations(root, textures);
-            boolean userCreated = root.has("user_created")
-                    ? root.get("user_created").getAsBoolean()
-                    : origin == DollStyleOrigin.LOCAL;
-            output.add(new DollStyle(id, name, nameKey, modelId, false, template,
-                    userCreated, skin, origin, textures, animations,
-                    modelType, source, packMetadata, null));
+            DollResourceId modelId = DollResourceId.ofVanilla("item/totem_of_undying");
+            if (root.has("invalid") && root.get("invalid").getAsBoolean()) {
+                String reason = root.has("invalid_reason") ? root.get("invalid_reason").getAsString() : null;
+                output.add(unavailable(id, name, nameKey, modelId, origin, source, packMetadata, reason));
+                return;
+            }
+            try {
+                JsonObject model = root.getAsJsonObject("model");
+                if (model == null || !model.has("type")) throw new IllegalArgumentException("Missing model.type");
+                String modelType = model.get("type").getAsString();
+                if (!"mesh".equals(modelType)) throw new IllegalArgumentException("Unsupported model type " + modelType);
+                DollResourceId template = root.has("template") ? requiredId(root, "template") : null;
+                DollSkinDefinition skin = readSkin(root);
+                Map<String, DollResourceId> textures = readTextures(source, root);
+                if (skin != null && !textures.containsKey(skin.textureSlot()))
+                    throw new IllegalArgumentException("Unknown skin texture slot " + skin.textureSlot());
+                for (var entry : textures.entrySet()) {
+                    if (manager.getResource(DollMinecraftResourceUtil.nativeId(entry.getValue())).isEmpty())
+                        throw new IllegalArgumentException("Missing texture " + entry.getKey() + ": " + entry.getValue());
+                }
+                DollBoneModel loadedModel = DollBoneModelLoader.load(manager, source, root, model, textures, loadedModCache);
+                List<DollAnimationDefinition> animations = readTextureAnimations(root, textures);
+                boolean userCreated = root.has("user_created")
+                        ? root.get("user_created").getAsBoolean()
+                        : origin == DollStyleOrigin.LOCAL;
+                DollBoneModels.put(id, loadedModel);
+                output.add(new DollStyle(id, name, nameKey, modelId, false, template,
+                        userCreated, skin, origin, textures, animations, modelType, source, packMetadata, null));
+            } catch (Exception exception) {
+                Constants.LOG.error("Could not load style {}", source, exception);
+                String reason = exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage();
+                output.add(unavailable(id, name, nameKey, modelId, origin, source, packMetadata, reason));
+            }
         } catch (Exception exception) {
             Constants.LOG.error("Could not load style {}", source, exception);
         }
+    }
+
+    private static DollStyle unavailable(DollResourceId id, String name, String nameKey, DollResourceId modelId,
+                                         DollStyleOrigin origin, DollResourceId source,
+                                         DollStylePackMetadata metadata, String reason) {
+        return new DollStyle(id, name, nameKey, modelId, false, null, origin == DollStyleOrigin.LOCAL, null,
+                origin, Map.of(), List.of(), "invalid", source, metadata, reason);
     }
 
     private static DollStyleOrigin readOrigin(JsonObject root, DollResourceId source) {
@@ -162,8 +178,8 @@ public final class DollStyleLoader {
         JsonObject textures = root.getAsJsonObject("textures");
         if (textures == null) return result;
         for (String key : textures.keySet()) {
-            String path = safeRelativePath(textures.get(key).getAsString());
-            result.put(key, resolve(source, path));
+            result.put(key, DollTextureReference.resolve(
+                    source, textures.get(key).getAsString()));
         }
         return result;
     }
@@ -213,14 +229,6 @@ public final class DollStyleLoader {
     private static DollResourceId resolve(DollResourceId source, String relative) {
         String parent = source.path().substring(0, source.path().lastIndexOf('/') + 1);
         return DollResourceId.of(source.namespace(), parent + relative);
-    }
-
-    private static String safeRelativePath(String value) {
-        String path = value.replace('\\', '/');
-        if (path.isBlank() || path.startsWith("/") || path.contains("..") || path.contains(":"))
-            throw new IllegalArgumentException("Invalid relative path " + value);
-        if (!path.endsWith(".png")) throw new IllegalArgumentException("Texture must be a PNG: " + value);
-        return path;
     }
 
     private static DollResourceId requiredId(JsonObject object, String key) {

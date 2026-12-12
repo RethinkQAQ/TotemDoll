@@ -15,6 +15,14 @@ describe("project validation", () => {
     project.style.textures.base = "../secret.png";
     expect(validateProject(project, template).join(" ")).toMatch(/命名空间|不安全/);
   });
+  it("accepts a vanilla texture slot without requiring a PNG in the archive", () => {
+    const template = officialTemplates[0];
+    const project = createProject(template, 123456);
+    project.style.textures.totem = "minecraft:textures/item/totem_of_undying.png";
+    expect(validateProject(project, template)).toEqual([]);
+    project.style.textures.totem = "minecraft:textures/../secret.png";
+    expect(validateProject(project, template).join(" ")).toMatch(/不安全/);
+  });
   it("rejects non-format-3 projects and unsafe model paths", () => {
     const template = officialTemplates[0];
     const project = createProject(template, 123456);

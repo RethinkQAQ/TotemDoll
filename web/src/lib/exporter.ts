@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { pngPath, vanillaPath } from "./model-converter.mjs";
 import type { OfficialTemplate, StyleDefinition } from "../templates/template-registry";
 
 export interface StudioProject {
@@ -36,14 +37,15 @@ export function validateProject(project: StudioProject, template: OfficialTempla
     else if (!known.has(path) && !project.overrides.has(path)) errors.push(`缺少模型文件：${path}`);
   }
   for (const path of Object.values(project.style.textures)) {
-    if (!isSafeRelativePath(path) || !path.toLowerCase().endsWith(".png")) errors.push(`纹理路径不安全或不是 PNG：${path}`);
+    if (vanillaPath(path)) continue;
+    if (!pngPath(path)) errors.push(`纹理路径不安全或不是 PNG：${path}`);
     if (!known.has(path) && !project.overrides.has(path)) errors.push(`缺少纹理文件：${path}`);
   }
   for (const [name, animation] of Object.entries(project.style.texture_animations ?? {})) {
     for (const frame of animation.frames) {
       const path = project.style.textures[frame];
       if (!path) errors.push(`纹理动画 ${name} 缺少帧槽 ${frame}。`);
-      else if (!known.has(path) && !project.overrides.has(path)) errors.push(`纹理动画 ${name} 缺少文件 ${path}。`);
+      else if (!vanillaPath(path) && !known.has(path) && !project.overrides.has(path)) errors.push(`纹理动画 ${name} 缺少文件 ${path}。`);
     }
   }
   return [...new Set(errors)];

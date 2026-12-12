@@ -41,7 +41,7 @@ public final class DollBoneModelLoader {
     private static final Gson GSON = new Gson();
 
     public static DollBoneModel load(ResourceManager manager, DollResourceId styleSource,
-                                     JsonObject style, JsonObject model,
+                                     JsonObject style, JsonObject model, Map<String, DollResourceId> textures,
                                      Map<String, Boolean> loadedModCache) throws IOException {
         String geometryPath = safePath(model, "geometry");
         String animationsPath = model.has("animations") ? safePath(model, "animations") : null;
@@ -50,16 +50,14 @@ public final class DollBoneModelLoader {
             throw new IOException("Expected bone geometry format 1");
         int textureWidth = integer(geometry, "texture_width", 64);
         int textureHeight = integer(geometry, "texture_height", 64);
-        JsonObject textures = style.getAsJsonObject("textures");
-        if (textures == null || !textures.has("base")) throw new IOException("Mesh model requires textures.base");
-        String texturePath = safeRelativePath(textures.get("base").getAsString(), "textures.base");
-        DollResourceId texture = resolve(styleSource, texturePath);
+        DollResourceId texture = textures.get("base");
+        if (texture == null) throw new IOException("Mesh model requires textures.base");
 
         List<DollBone> roots = new ArrayList<>();
         List<JsonElement> bones = elements(geometry, "bones");
         if (bones.isEmpty()) throw new IOException("Bone model has no bones");
         Counter counter = new Counter();
-        for (JsonElement element : bones) roots.add(readBone(element.getAsJsonObject(), 0, counter));
+        for (JsonElement element : bones) roots.add(readBone(element.getAsJsonObject(), 0, counter, textures));
 
         Map<String, DollBoneAnimation> animations = animationsPath == null
                 ? Map.of() : readAnimations(manager, resolve(styleSource, animationsPath));
@@ -95,22 +93,23 @@ public final class DollBoneModelLoader {
         return Map.copyOf(result);
     }
 
-    private static DollBone readBone(JsonObject object, int depth, Counter counter) throws IOException {
+    private static DollBone readBone(JsonObject object, int depth, Counter counter,
+                                     Map<String, DollResourceId> textures) throws IOException {
         if (depth > 64 || ++counter.value > 256) throw new IOException("Bone model is too complex");
         String name = object.has("name") ? object.get("name").getAsString() : "";
         if (name.isBlank()) throw new IOException("Bone name cannot be empty");
         float[] pivot = vector(object.getAsJsonArray("pivot"), 0, 0, 0);
         float[] rotation = vector(object.getAsJsonArray("rotation"), 0, 0, 0);
         List<DollCube> cubes = new ArrayList<>();
-        for (JsonElement element : elements(object, "cubes")) cubes.add(readCube(element.getAsJsonObject()));
+        for (JsonElement element : elements(object, "cubes")) cubes.add(readCube(element.getAsJsonObject(), textures));
         List<DollBone> children = new ArrayList<>();
         for (JsonElement element : elements(object, "children"))
-            children.add(readBone(element.getAsJsonObject(), depth + 1, counter));
+            children.add(readBone(element.getAsJsonObject(), depth + 1, counter, textures));
         return new DollBone(name, pivot[0], pivot[1], pivot[2], rotation[0], rotation[1], rotation[2],
                 List.copyOf(cubes), List.copyOf(children));
     }
 
-    private static DollCube readCube(JsonObject object) throws IOException {
+    private static DollCube readCube(JsonObject object, Map<String, DollResourceId> textures) throws IOException {
         float[] origin = vector(object.getAsJsonArray("origin"), 0, 0, 0);
         float[] size = vector(object.getAsJsonArray("size"), 0, 0, 0);
         if (size[0] < 0 || size[1] < 0 || size[2] < 0) throw new IOException("Cube size cannot be negative");
@@ -124,8 +123,10 @@ public final class DollBoneModelLoader {
             int rotation = face.has("rotation") ? face.get("rotation").getAsInt() : 0;
             rotation = Math.floorMod(rotation, 360);
             if (rotation % 90 != 0) continue;
+            String slot = face.has("texture") ? face.get("texture").getAsString() : "base";
+            if (!textures.containsKey(slot)) throw new IOException("Unknown texture slot '" + slot + "' on face " + direction);
             faces.put(direction, new DollFace(faceUv.get(0).getAsFloat(), faceUv.get(1).getAsFloat(),
-                    faceUv.get(2).getAsFloat(), faceUv.get(3).getAsFloat(), rotation));
+                    faceUv.get(2).getAsFloat(), faceUv.get(3).getAsFloat(), rotation, slot));
         }
         return new DollCube(origin[0], origin[1], origin[2], size[0], size[1], size[2],
                 (int) uv[0], (int) uv[1], object.has("mirror") && object.get("mirror").getAsBoolean(),
@@ -254,14 +255,6 @@ public final class DollBoneModelLoader {
         String value = object.get(key).getAsString().replace('\\', '/');
         if (value.isBlank() || value.startsWith("/") || value.contains("..")) throw new IOException("Invalid path " + value);
         return value;
-    }
-
-    private static String safeRelativePath(String value, String key) throws IOException {
-        String path = value.replace('\\', '/');
-        if (path.isBlank() || path.startsWith("/") || path.contains("..") || path.contains(":"))
-            throw new IOException("Invalid relative path " + key);
-        if (!path.endsWith(".png")) throw new IOException(key + " must reference a PNG");
-        return path;
     }
 
     private static int integer(JsonObject object, String key, int fallback) {

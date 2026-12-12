@@ -14,6 +14,14 @@ The `.bbmodel` file is an editing source; the game does not read it directly. Co
 .\tools\convert-bbmodel.ps1 -InputFile .\model.bbmodel -OutputDirectory .\styles\my_style -StyleId author:my_style
 ```
 
+The script requires Node.js. The workshop's converter uses the same code in the browser and downloads an importable ZIP. Both accept Minecraft Java model JSON and Blockbench cube projects using per-face UVs. Java UVs are preserved, while Blockbench UVs are scaled from their logical texture dimensions. Embedded PNGs are extracted; supply external PNGs at their relative paths or explicitly map texture IDs:
+
+```powershell
+.\tools\convert-bbmodel.ps1 -InputFile .\model.json -OutputDirectory .\styles\my_style -StyleId author:my_style -BaseTexture 0 -Skin -TextureOverride @('0=.\skin.png', '1=minecraft:textures/item/totem_of_undying.png')
+```
+
+Inherited Java models, arbitrary meshes, and Blockbench box UVs aren't supported by this converter. Flatten inheritance and use cubes with explicit face UVs. Non-looping animations default to manual triggers, which can be edited in `style.json`.
+
 See [Blockbench animation workflow](blockbench-animation.md) for bone names, transforms, interpolation, and triggers.
 
 ## Publishing

@@ -41,9 +41,19 @@ styles/example/
 }
 ```
 
-`model.type` 固定为 `mesh`。所有模型和纹理路径都相对于当前 `style.json`，不允许绝对路径、命名空间路径或 `..`。
+`model.type` 固定为 `mesh`。模型路径相对于当前 `style.json`；纹理可以是包内的相对 PNG 路径，或 `minecraft:textures/...` 下的 PNG 资源 ID。禁止绝对文件路径、`..` 和其他命名空间。原版资源引用不打包进 ZIP，游戏会按当前资源包解析。
 
 静态样式只提供 `geometry`；动画样式额外提供 `animations`。geometry 支持骨骼层级、pivot、cube、旋转、逐面 UV、mirror 和 display 变换。
+
+### 多纹理
+
+在 `style.json` 的 `textures` 中声明槽位，例如 `"base": "textures/base.png"` 和 `"totem": "minecraft:textures/item/totem_of_undying.png"`。在 `geometry.json` 需要使用配件纹理的面上写：
+
+```json
+"north": { "uv": [0, 0, 16, 16], "texture": "totem" }
+```
+
+显式面 UV 仍采用 Java 模型的 0–16 坐标，和 PNG 实际尺寸无关。省略 `texture` 时用 `base`；无显式面的旧 box UV 仍使用模型声明的纹理尺寸。动态纹理只驱动 `base`，模板换肤只替换 `skin.target` 指定的槽。
 
 ## 显示上下文
 

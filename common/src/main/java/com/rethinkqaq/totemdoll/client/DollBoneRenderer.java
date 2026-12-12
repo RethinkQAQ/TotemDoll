@@ -65,6 +65,8 @@ import net.minecraft.client.renderer.block.model.ItemTransform;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
 import java.util.Map;
@@ -85,12 +87,15 @@ public final class DollBoneRenderer {
                                  float partialTick, boolean previewLighting, boolean allow3dSkinLayer) {
         PreparedModel prepared = prepare(style, context, leftHand, poseStack, partialTick, allow3dSkinLayer);
         if (prepared == null) return false;
-        var consumer = buffers.getBuffer(previewLighting
-                ? DollRenderUtil.previewTranslucent(prepared.texture())
-                : DollRenderUtil.entityTranslucent(prepared.texture()));
-        for (RuntimePart root : prepared.runtime().roots())
-            renderPart(root, poseStack, consumer, light, overlay, prepared.skinLayers(), previewLighting);
-        poseStack.popPose();
+        try {
+            for (RenderBatch batch : prepared.runtime().batches()) {
+                var consumer = buffers.getBuffer(renderType(prepared.texture(style, batch.slot()), previewLighting, batch.cull()));
+                for (RuntimePart root : prepared.runtime().roots())
+                    renderPart(root, batch, poseStack, consumer, light, overlay, prepared, previewLighting, null);
+            }
+        } finally {
+            poseStack.popPose();
+        }
         return true;
     }
     //?}
@@ -110,22 +115,24 @@ public final class DollBoneRenderer {
         PreparedModel prepared = prepare(style, context, leftHand, poseStack, partialTick, allow3dSkinLayer);
         if (prepared == null) return false;
 
-        nodeCollector.submitCustomGeometry(
-                poseStack,
-                previewLighting
-                        ? DollRenderUtil.previewTranslucent(prepared.texture())
-                        : DollRenderUtil.entityTranslucent(prepared.texture()),
-                (capturedPose, consumer) -> {
-                    PoseStack capturedStack = new PoseStack();
-                    capturedStack.last().pose().set(capturedPose.pose());
-                    capturedStack.last().normal().set(capturedPose.normal());
-                    for (RuntimePart root : prepared.runtime().roots()) {
-                        renderPart(root, capturedStack, consumer, light, overlay,
-                                prepared.skinLayers(), previewLighting);
-                    }
-                }
-        );
-        poseStack.popPose();
+        try {
+            // Vanilla snapshots the outer PoseStack, not the mutable ModelParts.
+            Map<ModelPart, ModelPart> poses = prepared.runtime().animated()
+                    ? snapshotPoses(prepared.runtime()) : null;
+            for (RenderBatch batch : prepared.runtime().batches()) {
+                nodeCollector.submitCustomGeometry(poseStack, renderType(prepared.texture(style, batch.slot()), previewLighting, batch.cull()),
+                        (capturedPose, consumer) -> {
+                            PoseStack capturedStack = new PoseStack();
+                            capturedStack.last().pose().set(capturedPose.pose());
+                            capturedStack.last().normal().set(capturedPose.normal());
+                            for (RuntimePart root : prepared.runtime().roots())
+                                renderPart(root, batch, capturedStack, consumer, light, overlay,
+                                        prepared, previewLighting, poses);
+                        });
+            }
+        } finally {
+            poseStack.popPose();
+        }
         return true;
     }
 
@@ -182,9 +189,16 @@ public final class DollBoneRenderer {
         }
         *///?}
         DollResourceId texture = resolveTexture(style, model);
+        String skinSlot = style.skin() != null ? style.skin().textureSlot() : "base";
+        DollResourceId skinTexture = "base".equals(skinSlot) ? texture : style.textures().get(skinSlot);
         DollSkinLayerRenderer.SkinLayerPlan skinLayers = DollSkinLayerRenderer.resolve(
-                style, model, texture, allow3dSkinLayer);
-        return new PreparedModel(runtime, texture, skinLayers);
+                style, model, skinTexture, skinSlot, allow3dSkinLayer);
+        return new PreparedModel(runtime, texture, skinSlot, skinLayers);
+    }
+
+    private static RenderType renderType(DollResourceId texture, boolean previewLighting, boolean cull) {
+        if (cull) return DollRenderUtil.entityTranslucentCull(texture);
+        return previewLighting ? DollRenderUtil.previewTranslucent(texture) : DollRenderUtil.entityTranslucent(texture);
     }
 
     private static ItemTransform displayTransform(RuntimeModel runtime, ItemDisplayContext context) {
@@ -226,11 +240,14 @@ public final class DollBoneRenderer {
         Map<String, ModelPart> named = new HashMap<>();
         Map<String, BasePose> bases = new HashMap<>();
         List<RuntimePart> roots = new ArrayList<>();
+        LinkedHashSet<RenderBatch> batches = new LinkedHashSet<>();
         for (DollBone bone : model.roots()) {
-            roots.add(buildPart(bone, null, model, named, bases));
+            RuntimePart root = buildPart(bone, null, model, named, bases);
+            roots.add(root);
+            batches.addAll(root.batches());
         }
         return new RuntimeModel(List.copyOf(roots), named, bases, !model.animations().isEmpty(),
-                buildDisplayTransforms(model));
+                buildDisplayTransforms(model), List.copyOf(batches));
     }
 
     private static Map<DisplayKey, ItemTransform> buildDisplayTransforms(DollBoneModel model) {
@@ -253,17 +270,20 @@ public final class DollBoneRenderer {
     private static RuntimePart buildPart(DollBone bone, DollBone parent, DollBoneModel model,
                                          Map<String, ModelPart> named, Map<String, BasePose> bases) {
         List<ModelPart.Cube> legacyCubes = new ArrayList<>();
-        List<RuntimeFace> faces = new ArrayList<>();
+        Map<RenderBatch, List<RuntimeFace>> faces = new LinkedHashMap<>();
+        LinkedHashSet<RenderBatch> batches = new LinkedHashSet<>();
         for (var cube : bone.cubes()) {
             if (cube.faces().isEmpty()) {
+                batches.add(new RenderBatch("base", false));
                 legacyCubes.add(new ModelPart.Cube(cube.u(), cube.v(),
                         cube.x() - bone.pivotX(), cube.y() - bone.pivotY(), cube.z() - bone.pivotZ(),
                         cube.width(), cube.height(), cube.depth(), 0, 0, 0, cube.mirror(),
                         model.textureWidth(), model.textureHeight(), EnumSet.allOf(Direction.class)));
             } else {
-                faces.add(buildFace(cube, bone));
+                buildFaces(cube, bone, faces);
             }
         }
+        batches.addAll(faces.keySet());
         ModelPart part = new ModelPart(List.of(), Map.of());
         float parentX = parent == null ? 0 : parent.pivotX();
         float parentY = parent == null ? 0 : parent.pivotY();
@@ -273,13 +293,17 @@ public final class DollBoneRenderer {
         named.put(bone.name(), part);
         bases.put(bone.name(), new BasePose(part.x, part.y, part.z, part.xRot, part.yRot, part.zRot));
         List<RuntimePart> children = new ArrayList<>();
-        for (DollBone child : bone.children())
-            children.add(buildPart(child, bone, model, named, bases));
-        return new RuntimePart(part, bone, List.copyOf(legacyCubes), List.copyOf(faces),
-                List.copyOf(children));
+        for (DollBone child : bone.children()) {
+            RuntimePart childPart = buildPart(child, bone, model, named, bases);
+            children.add(childPart);
+            batches.addAll(childPart.batches());
+        }
+        faces.replaceAll((key, value) -> List.copyOf(value));
+        return new RuntimePart(part, bone, List.copyOf(legacyCubes), Map.copyOf(faces),
+                List.copyOf(children), java.util.Collections.unmodifiableSet(batches));
     }
 
-    private static RuntimeFace buildFace(DollCube cube, DollBone bone) {
+    private static void buildFaces(DollCube cube, DollBone bone, Map<RenderBatch, List<RuntimeFace>> faces) {
         float minX = cube.x() - bone.pivotX();
         float minY = cube.y() - bone.pivotY();
         float minZ = cube.z() - bone.pivotZ();
@@ -294,12 +318,23 @@ public final class DollBoneRenderer {
         shape[Direction.UP.get3DDataValue()] = maxY;
         shape[Direction.SOUTH.get3DDataValue()] = maxZ;
 
-        List<FaceVertex> vertices = new ArrayList<>(cube.faces().size() * 4);
+        Map<RenderBatch, List<FaceVertex>> verticesBySlot = new LinkedHashMap<>();
         for (Map.Entry<String, DollFace> entry : cube.faces().entrySet()) {
             Direction direction = Direction.byName(entry.getKey());
             if (direction == null) continue;
             FaceInfo info = FaceInfo.fromFacing(direction);
             DollFace face = entry.getValue();
+            DollFace opposite = cube.faces().get(direction.getOpposite().getName());
+            boolean flat = switch (direction.getAxis()) {
+                case X -> cube.width() == 0;
+                case Y -> cube.height() == 0;
+                case Z -> cube.depth() == 0;
+            };
+            // Only paired coplanar faces need culling; preserve single-sided
+            // planes and ordinary skin geometry in the existing no-cull path.
+            boolean cull = flat && opposite != null;
+            RenderBatch batch = new RenderBatch(face.textureSlot(), cull);
+            List<FaceVertex> vertices = verticesBySlot.computeIfAbsent(batch, key -> new ArrayList<>());
             for (int vertex = 0; vertex < 4; vertex++) {
                 FaceInfo.VertexInfo position = info.getVertexInfo(vertex);
                 float[] uv = UvUtil.vertexUv(face, vertex);
@@ -312,22 +347,27 @@ public final class DollBoneRenderer {
                 ));
             }
         }
-        return new RuntimeFace(cube, List.copyOf(vertices));
+        verticesBySlot.forEach((slot, vertices) -> faces.computeIfAbsent(slot, key -> new ArrayList<>())
+                .add(new RuntimeFace(cube, List.copyOf(vertices))));
     }
 
-    private static void renderPart(RuntimePart runtime, PoseStack poseStack, VertexConsumer consumer,
-                                   int light, int overlay, DollSkinLayerRenderer.SkinLayerPlan skinLayers,
-                                   boolean previewLighting) {
+    private static void renderPart(RuntimePart runtime, RenderBatch batch, PoseStack poseStack, VertexConsumer consumer,
+                                   int light, int overlay, PreparedModel prepared,
+                                   boolean previewLighting, Map<ModelPart, ModelPart> poses) {
+        if (!runtime.batches().contains(batch)) return;
         poseStack.pushPose();
-        runtime.transform.translateAndRotate(poseStack);
-        for (ModelPart.Cube cube : runtime.legacyCubes)
-            cube.compile(poseStack.last(), consumer, light, overlay, -1);
-        for (RuntimeFace face : runtime.faces)
+        (poses == null ? runtime.transform : poses.get(runtime.transform)).translateAndRotate(poseStack);
+        if ("base".equals(batch.slot()) && !batch.cull()) {
+            for (ModelPart.Cube cube : runtime.legacyCubes)
+                cube.compile(poseStack.last(), consumer, light, overlay, -1);
+        }
+        var skinLayers = !batch.cull() && prepared.skinSlot().equals(batch.slot()) ? prepared.skinLayers() : null;
+        for (RuntimeFace face : runtime.faces.getOrDefault(batch, List.of()))
             if (!DollSkinLayerRenderer.isOverlayCube(skinLayers, runtime.bone.name(), face.cube()))
                 renderFace(face, poseStack, consumer, light, overlay, previewLighting);
         DollSkinLayerRenderer.render(skinLayers, runtime.bone.name(), poseStack, consumer, light, overlay, previewLighting);
         for (RuntimePart child : runtime.children)
-            renderPart(child, poseStack, consumer, light, overlay, skinLayers, previewLighting);
+            renderPart(child, batch, poseStack, consumer, light, overlay, prepared, previewLighting, poses);
         poseStack.popPose();
     }
 
@@ -378,15 +418,39 @@ public final class DollBoneRenderer {
         }
     }
 
+    private static Map<ModelPart, ModelPart> snapshotPoses(RuntimeModel runtime) {
+        Map<ModelPart, ModelPart> result = new java.util.IdentityHashMap<>();
+        for (RuntimePart root : runtime.roots()) snapshotPart(root, result);
+        return result;
+    }
+
+    private static void snapshotPart(RuntimePart part, Map<ModelPart, ModelPart> result) {
+        ModelPart transform = part.transform();
+        ModelPart snapshot = new ModelPart(List.of(), Map.of());
+        snapshot.setPos(transform.x, transform.y, transform.z);
+        snapshot.setRotation(transform.xRot, transform.yRot, transform.zRot);
+        snapshot.xScale = transform.xScale;
+        snapshot.yScale = transform.yScale;
+        snapshot.zScale = transform.zScale;
+        result.put(transform, snapshot);
+        for (RuntimePart child : part.children()) snapshotPart(child, result);
+    }
+
     private static float radians(float degrees) { return degrees * ((float) Math.PI / 180F); }
     private record RuntimeModel(List<RuntimePart> roots, Map<String, ModelPart> named,
                                 Map<String, BasePose> bases, boolean animated,
-                                Map<DisplayKey, ItemTransform> displayTransforms) {}
+                                Map<DisplayKey, ItemTransform> displayTransforms, List<RenderBatch> batches) {}
     private record RenderData(DollBoneModel model, RuntimeModel runtime) {}
-    private record PreparedModel(RuntimeModel runtime, DollResourceId texture,
-                                 DollSkinLayerRenderer.SkinLayerPlan skinLayers) {}
+    private record PreparedModel(RuntimeModel runtime, DollResourceId baseTexture, String skinSlot,
+                                 DollSkinLayerRenderer.SkinLayerPlan skinLayers) {
+        DollResourceId texture(DollStyle style, String slot) {
+            return "base".equals(slot) ? baseTexture : style.textures().get(slot);
+        }
+    }
     private record RuntimePart(ModelPart transform, DollBone bone, List<ModelPart.Cube> legacyCubes,
-                               List<RuntimeFace> faces, List<RuntimePart> children) {}
+                               Map<RenderBatch, List<RuntimeFace>> faces, List<RuntimePart> children,
+                               java.util.Set<RenderBatch> batches) {}
+    private record RenderBatch(String slot, boolean cull) {}
     private record RuntimeFace(DollCube cube, List<FaceVertex> vertices) {}
     private record FaceVertex(float x, float y, float z, float u, float v,
                               float normalX, float normalY, float normalZ) {}

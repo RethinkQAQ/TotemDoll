@@ -19,7 +19,7 @@ import {
 
 type Frame = { time: number; value: [number, number, number]; interpolation?: string };
 type Timeline = { rotation?: Frame[] | Frame; position?: Frame[] | Frame; scale?: Frame[] | Frame };
-type Face = { uv: FaceUv; rotation?: number };
+type Face = { uv: FaceUv; rotation?: number; texture?: string };
 type Cube = {
   origin: [number, number, number];
   size: [number, number, number];
@@ -149,8 +149,10 @@ export function BonePreview({
     const basePositions = new Map<string, THREE.Vector3>();
     const baseRotations = new Map<string, THREE.Euler>();
     const baseScales = new Map<string, THREE.Vector3>();
-    const objectUrls: string[] = [];
     const animatedTextures = new Map<string, THREE.Texture>();
+    const faceTextures = new Map<string, THREE.Texture>();
+    const loadedTextures = new Map<string, Promise<THREE.Texture>>();
+    const ownedTextures = new Set<THREE.Texture>();
     const animatedMaterials: THREE.MeshLambertMaterial[] = [];
     let activeTextureFrame = -1;
     let textureLastTick = 0;
@@ -225,7 +227,13 @@ export function BonePreview({
         const [uvWidth, uvHeight] = boneUvSize(hasExplicitFaces, textureWidth, textureHeight);
         for (const direction of MINECRAFT_DIRECTIONS) {
           const face = faces[direction];
-          if (face) group.add(makeFaceMesh(cube, direction, face, texture, uvWidth, uvHeight, pivot));
+          if (!face) continue;
+          const slot = face.texture ?? "base";
+          const materialTexture = slot === "base" ? texture : faceTextures.get(slot);
+          if (!materialTexture) throw new Error(`未知纹理槽：${slot}`);
+          const mesh = makeFaceMesh(cube, direction, face, materialTexture, uvWidth, uvHeight, pivot);
+          group.add(mesh);
+          if (slot === "base") animatedMaterials.push(mesh.material);
         }
       }
       for (const child of bone.children ?? []) build(child, group, texture, textureWidth, textureHeight);
@@ -243,37 +251,55 @@ export function BonePreview({
           throw new Error(`动作文件加载失败：${animationsPath}（${reason instanceof Error ? reason.message : "未知错误"}）`);
         }
       }
-      const loadTexture = async (path: string) => {
-        const value = isMinecraftTextureResource(path)
+      const readTexture = async (path: string) => {
+        const value = path.startsWith("minecraft:") || (!store.has(path) && isMinecraftTextureResource(path))
           ? await minecraftRemoteAssets.resolve(path)
           : await store.read(path);
         if (!value) throw new Error(`无法下载 Minecraft 纹理：${path}`);
         const url = typeof value === "string" ? value : URL.createObjectURL(value);
-        if (typeof value !== "string") objectUrls.push(url);
-        const loaded = await new THREE.TextureLoader().loadAsync(url);
+        let loaded: THREE.Texture;
+        try {
+          loaded = await new THREE.TextureLoader().loadAsync(url);
+        } finally {
+          if (typeof value !== "string") URL.revokeObjectURL(url);
+        }
+        if (disposed) loaded.dispose();
+        else ownedTextures.add(loaded);
         loaded.flipY = false;
         loaded.magFilter = THREE.NearestFilter;
         loaded.minFilter = THREE.NearestFilter;
         loaded.colorSpace = THREE.SRGBColorSpace;
         return loaded;
       };
+      const loadTexture = (path: string) => {
+        const pending = loadedTextures.get(path) ?? readTexture(path);
+        loadedTextures.set(path, pending);
+        return pending;
+      };
       const texture = await loadTexture(texturePath);
+      const faceSlots = new Set<string>();
+      const collectSlots = (bone: Bone) => {
+        for (const cube of bone.cubes ?? []) for (const face of Object.values(cube.faces ?? {})) {
+          if (face?.texture && face.texture !== "base") faceSlots.add(face.texture);
+        }
+        for (const child of bone.children ?? []) collectSlots(child);
+      };
+      for (const bone of geometry.bones) collectSlots(bone);
+      for (const slot of faceSlots) {
+        const path = textureSlots[slot];
+        if (!path) throw new Error(`未知纹理槽：${slot}`);
+        faceTextures.set(slot, await loadTexture(path));
+      }
       if (textureAnimation) {
         for (const slot of new Set(textureAnimation.frames)) {
           const path = textureSlots[slot];
           if (path) animatedTextures.set(slot, await loadTexture(path));
         }
       }
-      if (disposed) {
-        texture.dispose();
-        return;
-      }
+      if (disposed) return;
       for (const bone of geometry.bones) {
         build(bone, modelRoot, texture, geometry.texture_width ?? 64, geometry.texture_height ?? 64);
       }
-      modelRoot.traverse((object) => {
-        if (object instanceof THREE.Mesh && object.material instanceof THREE.MeshLambertMaterial) animatedMaterials.push(object.material);
-      });
       const display = displayTransform === "game" ? geometry.display?.[context] : undefined;
       if (display) {
         const rotation = display.rotation ?? [0, 0, 0];
@@ -390,11 +416,10 @@ export function BonePreview({
         object.geometry.dispose();
         const materials = Array.isArray(object.material) ? object.material : [object.material];
         materials.forEach((material) => {
-          if (material instanceof THREE.MeshLambertMaterial) material.map?.dispose();
           material.dispose();
         });
       });
-      objectUrls.forEach(URL.revokeObjectURL);
+      ownedTextures.forEach(texture => texture.dispose());
       renderer.dispose();
       renderer.domElement.remove();
     };

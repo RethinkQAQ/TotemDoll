@@ -26,11 +26,12 @@ function normalizeResourcePath(resourceId: string): string {
     value = value.slice(colon + 1);
   }
   value = value.replace(/^assets\/minecraft\//, "");
+  const explicitTexture = value.startsWith("textures/");
   value = value.replace(/^textures\//, "");
-  if (!/^(item|block|entity)\//.test(value)) {
+  if (!explicitTexture && !/^(item|block|entity)\//.test(value)) {
     throw new Error(`不支持的 Minecraft 纹理路径：${resourceId}`);
   }
-  if (value.startsWith("/") || value.split("/").includes("..")) {
+  if (!/^[a-z0-9_./-]+$/.test(value) || value.includes("..") || value.split("/").some(part => !part || part === ".")) {
     throw new Error(`非法 Minecraft 纹理路径：${resourceId}`);
   }
   if (!value.endsWith(".png")) value += ".png";

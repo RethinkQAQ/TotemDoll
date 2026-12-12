@@ -19,6 +19,7 @@ dependencies {
     val rcui = "com.github.RethinkQAQ.RethinkConfigUiLib:rethink-config-ui-lib-${commonMod.mc}-fabric:${commonMod.prop("mod.rcui")}"
     modCompileOnly(rcui) { isTransitive = false }
     annotationProcessor(rcui) { isTransitive = false }
+    testImplementation("junit:junit:4.13.2")
 }
 
 configureTotemDollMixinSupport(TotemDollMixinTarget.COMMON)

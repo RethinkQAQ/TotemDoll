@@ -7,6 +7,7 @@ import { Icon } from "./Icon";
 import { assetUrl, httpAssets, type AssetStore } from "./lib/asset-store";
 import { exportProject, type StudioProject, validateProject } from "./lib/exporter";
 import { readPng } from "./lib/skin";
+import { convertModel } from "./lib/model-converter.mjs";
 import {
   minecraftRemoteAssets,
   type MinecraftRemoteAssetStatus
@@ -620,34 +621,67 @@ function TemplateCard({ template, onUse }: { template: OfficialTemplate; onUse: 
 }
 
 function Converter({ setNotice }: { setNotice: (value: string) => void }) {
+  const [model, setModel] = useState<File>();
+  const [pngs, setPngs] = useState<File[]>([]);
+  const [base, setBase] = useState("");
+  const [skin, setSkin] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [bindings, setBindings] = useState("");
+  const convert = async () => {
+    if (!model) return;
+    setBusy(true);
+    try {
+      const overrides = Object.fromEntries(bindings.split("\n").map(line => line.trim()).filter(Boolean).map(line => {
+        const split = line.indexOf("=");
+        if (split < 1) throw new Error(`无效纹理映射：${line}`);
+        return [line.slice(0, split).trim(), line.slice(split + 1).trim()];
+      }));
+      const name = model.name.replace(/\.[^.]+$/, "");
+      const slug = name.toLowerCase().replace(/[^a-z0-9_-]+/g, "_") || "converted";
+      const result = convertModel(JSON.parse(await model.text()), {
+        id: `player:${slug}`, name, skin, baseTexture: base.trim() || undefined,
+        textureOverrides: overrides, inputs: new Map(pngs.map(file => [file.name, file]))
+      });
+      const zip = new JSZip();
+      const dir = `styles/${slug}`;
+      zip.file("pack.json", JSON.stringify({ format: 1, id: `player:${slug}_pack`, name, styles: [`${dir}/style.json`] }, null, 2));
+      zip.file(`${dir}/style.json`, JSON.stringify(result.style, null, 2));
+      zip.file(`${dir}/models/geometry.json`, JSON.stringify(result.geometry, null, 2));
+      if (result.animations) zip.file(`${dir}/models/animations.json`, JSON.stringify(result.animations, null, 2));
+      for (const [path, asset] of result.pngs) {
+        zip.file(`${dir}/${path}`, typeof asset === "string"
+          ? Uint8Array.from(atob(asset.slice(asset.indexOf(",") + 1)), c => c.charCodeAt(0))
+          : new Uint8Array(await asset.arrayBuffer()));
+      }
+      const url = URL.createObjectURL(await zip.generateAsync({ type: "blob" }));
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${slug}.zip`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(result.warnings.length ? result.warnings.join("\n") : "样式包已导出");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "转换失败");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <section className="empty-state">
-      <h1>BBModel 转换</h1>
-      <p>选择 .bbmodel 文件，在浏览器中生成 geometry.json 和 animations.json。</p>
-      <label className="dropzone">选择 .bbmodel
-        <input
-          type="file"
-          accept=".bbmodel,.json"
-          onChange={async (event) => {
-            const file = event.target.files?.[0];
-            if (!file) return;
-            try {
-              const { convertBbmodel } = await import("./lib/bbmodel");
-              const result = convertBbmodel(JSON.parse(await file.text()));
-              for (const [name, text] of Object.entries(result)) {
-                const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-                const anchor = document.createElement("a");
-                anchor.href = url;
-                anchor.download = `${name}.json`;
-                anchor.click();
-                URL.revokeObjectURL(url);
-              }
-            } catch (error) {
-              setNotice(error instanceof Error ? error.message : "转换失败");
-            }
-          }}
-        />
+      <h1>Blockbench 模型转换</h1>
+      <p>选择 .bbmodel 或 Minecraft Java 模型 JSON，导出可导入游戏的样式包。</p>
+      <label className="dropzone">选择模型：{model?.name}
+        <input type="file" accept=".bbmodel,.json" onChange={event => setModel(event.target.files?.[0])} />
       </label>
+      <label className="dropzone">选择外部 PNG：{pngs.map(file => file.name).join("、")}
+        <input type="file" accept=".png,image/png" multiple onChange={event => setPngs(Array.from(event.target.files ?? []))} />
+      </label>
+      <label>基础纹理 ID（留空自动选择） <input value={base} onChange={event => setBase(event.target.value)} /></label>
+      <label>纹理映射（可选，每行 ID=文件名或资源 ID）
+        <textarea value={bindings} onChange={event => setBindings(event.target.value)} />
+      </label>
+      <label><input type="checkbox" checked={skin} onChange={event => setSkin(event.target.checked)} /> 基础纹理为可替换的 64×64 玩家皮肤</label>
+      <button disabled={!model || busy} onClick={() => void convert()}>{busy ? "正在转换…" : "导出样式包"}</button>
     </section>
   );
 }

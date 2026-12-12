@@ -35,6 +35,14 @@ Blockbench 的 `.bbmodel` 是编辑源文件，游戏不会直接读取。使用
 .\tools\convert-bbmodel.ps1 -InputFile .\model.bbmodel -OutputDirectory .\styles\my_style -StyleId author:my_style
 ```
 
+转换器需要 Node.js，也可以在工坊的「转换」页使用，无需安装 Node.js。支持 Minecraft Java 模型 JSON，以及采用逐面 UV 的 Blockbench cube 项目。Java UV 原样保留；Blockbench UV 按各纹理的逻辑尺寸换算。内嵌 PNG 会解包，外部 PNG 可放在模型指定的相对位置，或用 `-TextureOverride` 明确指定。网页可以直接选取 PNG 和填写同样的映射。
+
+```powershell
+.\tools\convert-bbmodel.ps1 -InputFile .\model.json -OutputDirectory .\styles\my_style -StyleId author:my_style -BaseTexture 0 -Skin -TextureOverride @('0=.\skin.png', '1=minecraft:textures/item/totem_of_undying.png')
+```
+
+不支持直接转换继承的 Java 模型、任意网格和带 box UV 的 Blockbench cube；先展开继承、转换成 cube 并改用逐面 UV。非循环动画默认生成为手动动作，可在 `style.json` 中调整触发规则。
+
 转换后检查 `models/geometry.json`、`models/animations.json` 和 `style.json`。详细骨骼与触发规则见 [Blockbench 动画工作流](blockbench-animation.md)。
 
 ## 发布

@@ -31,6 +31,24 @@ public final class DollRenderUtil {
     private DollRenderUtil() {
     }
 
+    //? >= 26.3 {
+    /*public static RenderType entityTranslucentCull(DollResourceId texture) {
+        return RenderTypes.entityTranslucentCull(DollMinecraftResourceUtil.nativeId(texture));
+    }
+    *///?} else if >= 26.1.2 {
+    /*public static RenderType entityTranslucentCull(DollResourceId texture) {
+        return RenderTypes.entityTranslucentCullItemTarget(DollMinecraftResourceUtil.nativeId(texture));
+    }
+    *///?} else if >= 1.21.11 {
+    /*public static RenderType entityTranslucentCull(DollResourceId texture) {
+        return RenderTypes.itemEntityTranslucentCull(DollMinecraftResourceUtil.nativeId(texture));
+    }
+    *///?} else {
+    public static RenderType entityTranslucentCull(DollResourceId texture) {
+        return RenderType.itemEntityTranslucentCull(DollMinecraftResourceUtil.nativeId(texture));
+    }
+    //?}
+
     //? >= 1.21.11 {
     /*public static RenderType entityTranslucent(DollResourceId texture) {
         return RenderTypes.entityTranslucent(DollMinecraftResourceUtil.nativeId(texture));

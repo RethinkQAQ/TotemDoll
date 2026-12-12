@@ -26,6 +26,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.rethinkqaq.totemdoll.Constants;
 import com.rethinkqaq.totemdoll.utils.DollResourceId;
+import com.rethinkqaq.totemdoll.utils.DollTextureReference;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -140,7 +141,8 @@ public final class StylePackStore {
         JsonObject textures = style.getAsJsonObject("textures");
         if (textures == null || !textures.has("base")) throw new IOException("Missing textures.base");
         for (String slot : textures.keySet()) {
-            String value = safePath(textures, slot);
+            String value = DollTextureReference.normalize(safePath(textures, slot));
+            if (DollTextureReference.isVanilla(value)) continue;
             Path target = styleTarget.getParent().resolve(value).normalize();
             if (!target.startsWith(styleTarget.getParent().normalize())) throw new IOException("Invalid texture path");
             Files.createDirectories(target.getParent());
@@ -309,20 +311,26 @@ public final class StylePackStore {
             JsonObject model = exportedStyle.getAsJsonObject("model");
             String modelType = model.get("type").getAsString();
             if (!"mesh".equals(modelType)) throw new IOException("Unsupported model type " + modelType);
+            Path geometryFile = resolveModelFile(source, model, "geometry");
+            Path animationFile = model.has("animations") ? resolveModelFile(source, model, "animations") : null;
             model.addProperty("geometry", "models/geometry.json");
-            if (model.has("animations")) model.addProperty("animations", "models/animations.json");
+            if (animationFile != null) model.addProperty("animations", "models/animations.json");
             JsonObject textures = exportedStyle.getAsJsonObject("textures");
             if (textures == null) { textures = new JsonObject(); exportedStyle.add("textures", textures); }
             JsonObject exportedTextures = new JsonObject();
+            var packedTextures = new java.util.HashSet<String>();
+            boolean local = style.origin() == DollStyleOrigin.LOCAL;
+            String skinSlot = style.skin() == null ? "base" : style.skin().textureSlot();
             for (var entry : textures.entrySet()) {
-                String relative = safeRelativeResource(entry.getValue().getAsString());
-                Path texture = resolveStyleResource(source, relative);
-                if (texture == null) {
+                String relative = DollTextureReference.normalize(entry.getValue().getAsString());
+                exportedTextures.addProperty(entry.getKey(), relative);
+                if (DollTextureReference.isVanilla(relative) || !packedTextures.add(relative)) continue;
+                Path texture = local && skinSlot.equals(entry.getKey())
+                        ? source.resolve("skin.png") : source.resolve(relative);
+                if (!Files.isRegularFile(texture)) {
                     throw new IOException("Missing texture " + relative);
                 }
-                String fileName = "base".equals(entry.getKey()) ? "skin.png" : safeName(entry.getKey()) + ".png";
-                exportedTextures.addProperty(entry.getKey(), "textures/" + fileName);
-                addEntry(archive, "styles/" + style.id().path() + "/textures/" + fileName,
+                addEntry(archive, "styles/" + style.id().path() + "/" + relative,
                         Files.readAllBytes(texture));
             }
             textures.entrySet().clear();
@@ -346,10 +354,9 @@ public final class StylePackStore {
             addEntry(archive, "pack.json", GSON.toJson(pack).getBytes(StandardCharsets.UTF_8));
             String base = "styles/" + style.id().path() + "/";
             addEntry(archive, base + "style.json", GSON.toJson(exportedStyle).getBytes(StandardCharsets.UTF_8));
-            addEntry(archive, base + "models/geometry.json", Files.readAllBytes(resolveModelFile(source, model, "geometry")));
-            if (model.has("animations")) {
-                addEntry(archive, base + "models/animations.json",
-                        Files.readAllBytes(resolveModelFile(source, model, "animations")));
+            addEntry(archive, base + "models/geometry.json", Files.readAllBytes(geometryFile));
+            if (animationFile != null) {
+                addEntry(archive, base + "models/animations.json", Files.readAllBytes(animationFile));
             }
         }
     }
@@ -398,13 +405,6 @@ public final class StylePackStore {
         Path fallback = source.resolve(key + ".json").normalize();
         if (Files.isRegularFile(fallback)) return fallback;
         throw new IOException("Missing model " + relative);
-    }
-
-    private static Path resolveStyleResource(Path source, String relative) {
-        Path direct = source.resolve(relative).normalize();
-        if (direct.startsWith(source) && Files.isRegularFile(direct)) return direct;
-        Path fallback = source.resolve(Path.of(relative).getFileName().toString()).normalize();
-        return fallback.startsWith(source) && Files.isRegularFile(fallback) ? fallback : null;
     }
 
     private static String safeRelativeResource(String value) throws IOException {
