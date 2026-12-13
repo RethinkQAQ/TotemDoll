@@ -169,7 +169,8 @@ public final class DollSkinLayerRenderer {
                                              DollCube outer, String skinSlot) {
         float thickness = TotemDollConfigRuntime.skinLayer3dThickness();
         List<SurfaceCell> cells = new ArrayList<>();
-        for (Map.Entry<String, DollFace> entry : outer.faces().entrySet()) {
+        for (Map.Entry<String, DollFace> entry : outer.faces().entrySet().stream()
+                .sorted(Map.Entry.comparingByKey()).toList()) {
             Direction direction = Direction.byName(entry.getKey());
             if (direction == null) continue;
             DollFace face = entry.getValue();
@@ -211,7 +212,80 @@ public final class DollSkinLayerRenderer {
                 }
             }
         }
-        return mergeWalls(walls);
+        return removeWallOverlaps(mergeWalls(walls));
+    }
+
+    /** Remove only the covered portions of coplanar walls within this part. */
+    private static List<PixelQuad> removeWallOverlaps(List<PixelQuad> walls) {
+        List<PixelQuad> accepted = new ArrayList<>();
+        for (PixelQuad wall : walls) {
+            List<PixelQuad> fragments = new ArrayList<>();
+            fragments.add(wall);
+            for (PixelQuad existing : accepted) {
+                if (fragments.isEmpty()) break;
+                List<PixelQuad> next = new ArrayList<>();
+                for (PixelQuad fragment : fragments) subtractOverlap(fragment, existing, next);
+                fragments = next;
+            }
+            accepted.addAll(fragments);
+        }
+        return accepted;
+    }
+
+    private static void subtractOverlap(PixelQuad wall, PixelQuad other, List<PixelQuad> result) {
+        float[] origin = wall.points[0];
+        float[] along = subtract(wall.points[1], origin);
+        float[] inward = subtract(wall.points[3], origin);
+        float alongSquared = dot(along, along), inwardSquared = dot(inward, inward);
+        float normalDot = wall.normalX * other.normalX + wall.normalY * other.normalY + wall.normalZ * other.normalZ;
+        float[] delta = subtract(other.points[0], origin);
+        if (alongSquared < 1.0e-12F || inwardSquared < 1.0e-12F
+                || Math.abs(normalDot) < 0.99999F
+                || Math.abs(delta[0] * wall.normalX + delta[1] * wall.normalY + delta[2] * wall.normalZ) > 0.00001F) {
+            result.add(wall);
+            return;
+        }
+        float minS = Float.POSITIVE_INFINITY, maxS = Float.NEGATIVE_INFINITY;
+        float minT = Float.POSITIVE_INFINITY, maxT = Float.NEGATIVE_INFINITY;
+        for (float[] point : other.points) {
+            float[] relative = subtract(point, origin);
+            float s = dot(relative, along) / alongSquared;
+            float t = dot(relative, inward) / inwardSquared;
+            minS = Math.min(minS, s); maxS = Math.max(maxS, s);
+            minT = Math.min(minT, t); maxT = Math.max(maxT, t);
+        }
+        minS = Math.max(0F, minS); maxS = Math.min(1F, maxS);
+        minT = Math.max(0F, minT); maxT = Math.min(1F, maxT);
+        if (maxS - minS <= 0.00001F || maxT - minT <= 0.00001F) {
+            result.add(wall);
+            return;
+        }
+        addWallFragment(result, wall, 0F, 0F, minS, 1F);
+        addWallFragment(result, wall, maxS, 0F, 1F, 1F);
+        addWallFragment(result, wall, minS, 0F, maxS, minT);
+        addWallFragment(result, wall, minS, maxT, maxS, 1F);
+    }
+
+    private static void addWallFragment(List<PixelQuad> result, PixelQuad wall,
+                                        float s0, float t0, float s1, float t1) {
+        if (s1 - s0 <= 0.00001F || t1 - t0 <= 0.00001F) return;
+        float[][] coordinates = {{s0, t0}, {s1, t0}, {s1, t1}, {s0, t1}};
+        float[][] points = new float[4][3];
+        float[] uvs = new float[8];
+        for (int i = 0; i < 4; i++) {
+            float s = coordinates[i][0], t = coordinates[i][1];
+            for (int axis = 0; axis < 3; axis++) {
+                points[i][axis] = wall.points[0][axis]
+                        + s * (wall.points[1][axis] - wall.points[0][axis])
+                        + t * (wall.points[3][axis] - wall.points[0][axis]);
+            }
+            for (int axis = 0; axis < 2; axis++) {
+                uvs[i * 2 + axis] = wall.uvs[axis]
+                        + s * (wall.uvs[2 + axis] - wall.uvs[axis])
+                        + t * (wall.uvs[6 + axis] - wall.uvs[axis]);
+            }
+        }
+        result.add(new PixelQuad(points, uvs, wall.normalX, wall.normalY, wall.normalZ, wall.alpha));
     }
 
     private static void renderQuad(PixelQuad quad, Pose pose, VertexConsumer consumer, int light, int overlay,
